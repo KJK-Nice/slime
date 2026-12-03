@@ -454,6 +454,11 @@ func TestEditIsACodeEditorThatContinuesListsAndSavesWhatWasTyped(t *testing.T) {
 	if got := np.nb.ed.Buffer.String(); got != "server\n" {
 		t.Fatalf("editor %q after a reload, want the server's text", got)
 	}
+	r.tt.Key(ui.Cmd, ui.KeyZ) // undo cannot take the reload back and autosave the old text over it
+	r.frames(2)
+	if got := np.nb.ed.Buffer.String(); got != "server\n" || np.nb.md != "server\n" {
+		t.Fatalf("undo after a reload: editor %q md %q", got, np.nb.md)
+	}
 	r.tt.Key(ui.Cmd, ui.KeyUp)
 	r.tt.Type("# ")
 	r.tt.Key(ui.Cmd, ui.KeyEnter)
@@ -681,7 +686,7 @@ func TestTheViewsCodeIsTheFencesCodeForTheSameBlock(t *testing.T) {
 }
 
 // A 256 KiB notebook in the text area: typing a character must not take more than 100 ms.
-func TestAHugeDocumentIsUsableInTheTextArea(t *testing.T) {
+func TestAHugeDocumentIsUsableInEdit(t *testing.T) {
 	var sb strings.Builder
 	for sb.Len() < limits.MaxNotebookBytes-64 {
 		sb.WriteString("echo a line of the notebook, long enough to be a real line of a runbook step\n")

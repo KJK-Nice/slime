@@ -102,7 +102,8 @@ func (n *notebookPane) dirty() bool {
 }
 
 // edSync brings Edit's editor and md together. Typing in the editor wins: md takes the editor's text. Otherwise an md
-// that changed under it (a load, a restore) replaces the editor's text, as one step of its undo.
+// that changed under it (a load, a restore) replaces the editor's text and forgets its undo: an undo must never bring
+// back the text before an agent edit or a restore and autosave it over them.
 func (n *notebookPane) edSync() {
 	if n.ed == nil {
 		return
@@ -111,7 +112,7 @@ func (n *notebookPane) edSync() {
 	if v := b.Version(); v != n.edVer {
 		n.md, n.edVer = b.String(), v
 	} else if n.md != n.edMD {
-		b.Set(n.md)
+		b.Reset(n.md)
 		n.edVer = b.Version()
 	}
 	n.edMD = n.md
