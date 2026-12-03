@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 
 	"slime/internal/native/layout"
@@ -17,7 +18,7 @@ import (
 )
 
 // Notebooks (docs/ui-redesign.md §18). A notebook is one Markdown document kept by slime serve. The pane shows it rendered and, on Edit, as
-// plain Markdown in a text area: the stored text is never passed through a rich text model (docs/native.md "Read and edit").
+// Markdown source in a code editor: the stored text is never passed through a rich text model (docs/native.md "Read and edit").
 //
 // What this file does and does not do:
 //   - The list of notebooks and the text of every open pane live in memory; the workspace file keeps a notebook pane's id
@@ -61,6 +62,9 @@ type notebookPane struct {
 	focusEdit bool
 	titleH    ui.Handle
 	editH     ui.Handle
+	ed        *editor.State // Edit's code editor, made on the first Edit; edSync keeps its text and md together
+	edMD      string        // md as edSync last left it
+	edVer     uint64        // the editor buffer's version edSync last read
 	opts      *markdown.Options
 	clicked   map[int]time.Time // fence index -> when Copy was pressed (the label shows "Copied" for 2 s)
 }
@@ -90,8 +94,28 @@ func (n *notebookPane) load(rec slimeclient.Notebook) {
 	n.failed = false
 }
 
-// dirty is typing that slime serve does not have: a save is pending or running, or the last one failed.
-func (n *notebookPane) dirty() bool { return n.auto.pending() || n.failed }
+// dirty is typing that slime serve does not have: typed but not yet seen by the autosave, a save pending or running,
+// or the last one failed.
+func (n *notebookPane) dirty() bool {
+	n.edSync()
+	return n.md != n.mdSeen || n.auto.pending() || n.failed
+}
+
+// edSync brings Edit's editor and md together. Typing in the editor wins: md takes the editor's text. Otherwise an md
+// that changed under it (a load, a restore) replaces the editor's text, as one step of its undo.
+func (n *notebookPane) edSync() {
+	if n.ed == nil {
+		return
+	}
+	b := n.ed.Buffer
+	if v := b.Version(); v != n.edVer {
+		n.md, n.edVer = b.String(), v
+	} else if n.md != n.edMD {
+		b.Set(n.md)
+		n.edVer = b.Version()
+	}
+	n.edMD = n.md
+}
 
 // retryFailed makes the typing of a failed save pending again, so a flush (a close, a quit) saves it once more.
 // The autosave timer does not call it: a failed save is not retried on a loop.
@@ -102,6 +126,7 @@ func (n *notebookPane) retryFailed() {
 }
 
 func (n *notebookPane) payload() slimeclient.NotebookSave {
+	n.edSync() // a save takes what was typed this very frame
 	name := strings.TrimSpace(n.title)
 	if name == "" {
 		name = "Notebook"

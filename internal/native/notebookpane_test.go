@@ -400,7 +400,8 @@ func TestATypeFlushesTheSavedNotebookFirstSoKeelServeComparesTheStoredText(t *te
 	np := r.openNB(t, "nb1")
 	r.click(t, "Edit")
 	r.frames(2)
-	r.tt.Type("edited ")
+	r.tt.Type("edited") // the editor's caret starts at the top: a line of its own keeps the fence whole
+	r.tt.Key(0, ui.KeyEnter)
 	r.frames(1)
 	r.click(t, "Done")
 	r.frames(2)
@@ -416,6 +417,49 @@ func TestATypeFlushesTheSavedNotebookFirstSoKeelServeComparesTheStoredText(t *te
 	}
 	if r.fb.nb.reqsWith("put") < puts || np.nb.auto.pending() {
 		t.Error("typing left an edit unsaved")
+	}
+}
+
+// Edit is MyGo's code editor on the Markdown: Enter continues a list, Esc and ⌘↵ are Done, what was typed is what is
+// saved, and a change from slime serve to a pane with no typing reaches the open editor.
+func TestEditIsACodeEditorThatContinuesListsAndSavesWhatWasTyped(t *testing.T) {
+	r := nbRig(t, "- one\n")
+	np := r.openNB(t, "nb1")
+	r.click(t, "Edit")
+	r.frames(2)
+	r.tt.Key(ui.Cmd, ui.KeyDown) // the end of the document, after "- one"
+	r.tt.Key(0, ui.KeyLeft)      // before the trailing newline
+	r.tt.Key(0, ui.KeyEnter)
+	r.tt.Type("two")
+	r.frames(1)
+	if np.nb.md != "- one\n- two\n" {
+		t.Fatalf("md %q: Enter in a list item starts the next item", np.nb.md)
+	}
+	r.tt.Key(0, ui.KeyEscape)
+	r.frames(3)
+	if np.nb.editing {
+		t.Fatal("Esc left Edit open")
+	}
+	if !slices.Contains(r.fb.nb.reqs, "put nb1 rev=1") || r.fb.nb.list[0].Cells[0].Body != "- one\n- two\n" {
+		t.Fatalf("Done did not save the typing: reqs %v body %q", r.fb.nb.reqs, r.fb.nb.list[0].Cells[0].Body)
+	}
+
+	// Back in Edit, a change from slime serve shows in the editor, and the next keys edit that text.
+	r.click(t, "Edit")
+	r.frames(2)
+	rev := r.fb.nb.list[0].Rev
+	r.fb.nb.list[0].Cells[0].Body, r.fb.nb.list[0].Rev = "server\n", rev+1
+	r.w.reloadNotebooks()
+	r.frames(2)
+	if got := np.nb.ed.Buffer.String(); got != "server\n" {
+		t.Fatalf("editor %q after a reload, want the server's text", got)
+	}
+	r.tt.Key(ui.Cmd, ui.KeyUp)
+	r.tt.Type("# ")
+	r.tt.Key(ui.Cmd, ui.KeyEnter)
+	r.frames(3)
+	if np.nb.editing || np.nb.md != "# server\n" || r.fb.nb.list[0].Cells[0].Body != "# server\n" {
+		t.Fatalf("⌘↵: editing %v md %q body %q", np.nb.editing, np.nb.md, r.fb.nb.list[0].Cells[0].Body)
 	}
 }
 

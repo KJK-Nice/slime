@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 
 	"slime/internal/native/slimeclient"
@@ -13,7 +14,7 @@ import (
 
 // A notebook pane: the pane bar, the
 // review banner of an agent edit, the title, the meta line, a rule and the document. The document is shown rendered; Edit
-// (or a double click on it) shows the Markdown as plain text in a text area, and Done, Escape or ⌘↵ shows it rendered
+// (or a double click on it) shows the Markdown source in a code editor, and Done, Escape or ⌘↵ shows it rendered
 // again. The text is stored as typed: it never passes through a rich text model (docs/native.md "Read and edit").
 
 const nbFenceBar = sizeControlSm // the bar over a code block
@@ -71,6 +72,7 @@ func (w *workspace) tileNotebook(c *ui.Context, t *tab, p *pane, multi bool, fit
 func (w *workspace) nbFrame(c *ui.Context, p *pane) {
 	n := p.nb
 	now := c.Now()
+	n.edSync()
 	if n.title != n.titleSeen || n.md != n.mdSeen {
 		n.titleSeen, n.mdSeen = n.title, n.md
 		n.auto.edit(now)
@@ -238,20 +240,24 @@ func (w *workspace) nbDone(p *pane) {
 	w.wantFocus = p.id
 }
 
-// notebookEditor is the Markdown source as plain text: a text area in the mono font filling the pane.
+// notebookEditor is the Markdown source in MyGo's code editor, in the mono font filling the pane: Markdown highlighting,
+// lists and quotes continued on Enter, ⌘F find, undo. It lays out only the lines in view, so a long notebook edits as
+// fast as a short one. Esc (when the editor has nothing of its own to cancel) and ⌘↵ are Done.
 func (w *workspace) notebookEditor(c *ui.Context, p *pane) {
 	n := p.nb
-	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Margin(space3, 0, space4).Padding(space1_5, space2).Radius(radiusSm).Background(stage).Border(1, lineStrong).Children(func() {
-		ta := ui.TextAreaBase(c, &n.md).Label("Markdown document").Placeholder("Markdown document").PlaceholderColor(inkFaint).TextColor(ink).
-			FontSize(captionSize).Font(monoStack).Grow(1).FillWidth().Bind(&n.editH)
-		ta.OnTextKey(func(k ui.TextKey) bool {
-			switch {
-			case k.Key == ui.KeyEscape && k.Mods == 0, k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
-				w.act(func() { w.nbDone(p) })
-				return true
-			}
-			return false
-		})
+	if n.ed == nil {
+		b := editor.NewBuffer(n.md)
+		b.SetLanguage(editor.LanguageFor("notebook.md"))
+		n.ed = &editor.State{Buffer: b, SoftWrap: true, LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true,
+			Label: "Markdown document", Placeholder: "Markdown document", Font: ui.Font{Family: monoStack, Size: captionSize},
+			Bindings: []editor.Binding{{Mods: ui.Cmd, Key: ui.KeyEnter, Command: editor.NoCommand}}} // ⌘↵ is Done, not a new line below
+		n.edMD, n.edVer = n.md, b.Version()
+	}
+	n.ed.Theme = notebookEditorTheme(c)
+	done := func() { w.act(func() { w.nbDone(p) }) }
+	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Margin(space3, 0, space4).Padding(space1_5, space2).Radius(radiusSm).Background(stage).Border(1, lineStrong).
+		OnShortcut(0, ui.KeyEscape, done).OnShortcut(ui.Cmd, ui.KeyEnter, done).Children(func() {
+		editor.View(c, n.ed).Grow(1).FillWidth().MinHeight(0).Bind(&n.editH)
 	})
 	if n.focusEdit {
 		n.editH.Focus(c)
@@ -288,6 +294,25 @@ func (w *workspace) notebookTheme() *markdown.Theme {
 		CodeBlockBackground: stage, CodeBlockBorder: line, CodeBlockRadius: radiusMd, TableBorder: line, TableHeader: hoverGround,
 		Checkbox: accentFill,
 	}
+}
+
+// notebookEditorTheme is the editor's look in Slime's tokens: the text in ink on stage, headings in bold, links in haze,
+// code and Markdown marks muted. MyGo's own syntax palette is not ours, so every token kind is set here.
+func notebookEditorTheme(c *ui.Context) *editor.Theme {
+	th := editor.DefaultTheme(c.Theme())
+	th.Background, th.Text = stage, ink
+	th.LineNumber, th.ActiveLineNumber = inkFaint, inkMuted
+	for i := range th.Tokens {
+		th.Tokens[i] = editor.TokenStyle{Color: ink}
+	}
+	th.Tokens[editor.TokenHeading] = editor.TokenStyle{Color: ink, Bold: true}
+	th.Tokens[editor.TokenStrong] = editor.TokenStyle{Color: ink, Bold: true}
+	th.Tokens[editor.TokenEmphasis] = editor.TokenStyle{Color: ink, Italic: true}
+	th.Tokens[editor.TokenLink] = editor.TokenStyle{Color: haze}
+	for _, k := range []editor.TokenKind{editor.TokenCode, editor.TokenComment, editor.TokenMeta, editor.TokenPunctuation} {
+		th.Tokens[k] = editor.TokenStyle{Color: inkMuted}
+	}
+	return th
 }
 
 // notebookCodeBlock is one fence: a bar (the language, Copy code, and for a shell fence Type into <pane>) above the code.
