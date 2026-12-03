@@ -8,7 +8,7 @@ require (
 	filippo.io/age v1.3.1
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.1
-	github.com/egoist/mygo v0.9.0
+	github.com/egoist/mygo v0.11.1
 	github.com/gorilla/websocket v1.5.3
 	github.com/pion/webrtc/v4 v4.2.18
 	github.com/zalando/go-keyring v0.2.8
