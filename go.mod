@@ -9,7 +9,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.11.1
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/pion/webrtc/v4 v4.2.18
 	github.com/zalando/go-keyring v0.2.8
 	golang.org/x/crypto v0.59.0
