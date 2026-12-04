@@ -7,8 +7,10 @@ tool github.com/egoist/mygo/cmd/mygo
 require (
 	filippo.io/age v1.3.1
 	github.com/creack/pty v1.1.24
-	github.com/ebitengine/purego v0.11.1
+	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.11.1
+	github.com/firede/limu v0.5.1
+	github.com/firede/limu/limumygo v0.5.1
 	github.com/gorilla/websocket v1.5.4-0.20240701034025-d67f41855da4
 	github.com/pion/webrtc/v4 v4.2.18
 	github.com/zalando/go-keyring v0.2.8
@@ -46,7 +48,7 @@ require (
 	github.com/ulikunitz/xz v0.5.15 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	go.digitalxero.dev/rpm v0.3.4 // indirect
-	golang.org/x/image v0.46.0 // indirect
+	golang.org/x/image v0.47.0 // indirect
 	golang.org/x/net v0.62.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/time v0.14.0 // indirect

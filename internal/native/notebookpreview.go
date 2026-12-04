@@ -75,13 +75,20 @@ func nbPreviewOf(md string) (pv nbPreview) {
 			code[l] = true
 			pv.styles = append(pv.styles, editor.LineStyle{Line: l, Font: ui.Font{Family: monoStack, Size: captionSize}})
 		}
+		closed := false
 		for _, l := range []int{first, last} {
 			if t := strings.TrimSpace(text(l)); strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
 				pv.marks = append(pv.marks, nbMark{start: starts[l], end: lineEnd(l), first: first, last: last})
+				closed = l == last && last > first
 			}
 			if first == last {
 				break
 			}
+		}
+		// A diagram reads as its picture: its source hides too, while no caret is in it. A diagram still being typed
+		// (no closing fence) keeps its source.
+		if isDiagram(f) && closed && last > first+1 {
+			pv.marks = append(pv.marks, nbMark{start: starts[first+1], end: starts[last], first: first, last: last})
 		}
 	}
 	for l := range starts {

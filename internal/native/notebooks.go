@@ -63,8 +63,9 @@ type notebookPane struct {
 	edVer     uint64        // the editor buffer's version edSync last read
 	pv        nbPreview     // the live preview of the buffer's version pvVer
 	pvVer     uint64
-	pvCarets  [][2]int // the caret lines the replacements were made for
-	pvShown   bool     // replacements were set since the text was read
+	pvCarets  [][2]int             // the caret lines the replacements were made for
+	pvShown   bool                 // replacements were set since the text was read
+	diagrams  map[string]nbDiagram // the Mermaid diagrams laid out, by source
 }
 
 // saveFlight is a save on its way: done closes after res and err are set, on whichever goroutine made the request.
