@@ -16,9 +16,10 @@ The workflow runs `scripts/release.sh` for each target; the script is the source
 |---|---|
 | macOS, universal (arm64 and x86_64) | `slime-<version>.dmg`, with `Slime.app` inside; for updates, `slime-<version>-darwin-universal.tar.gz`, `update-darwin-universal.json` and deltas |
 | Linux, `amd64` and `arm64` (one Ubuntu runner builds both) | `slime-<version>-linux-<arch>.tar.gz` and `slime_<version>_<arch>.deb`; for updates, `update-linux-<arch>.json` and deltas |
+| Windows, `amd64` (cross-built on Ubuntu, NSIS from apt) | `slime-setup-<version>-amd64.exe`, the installer, and `slime-<version>-windows-amd64-portable.zip`, the app folder plus an empty `data` folder (see docs/native.md, Packaging); for updates, `update-windows-amd64.json` and deltas |
 | slime-signal, a plain `go build`, for macOS, Linux and Windows | `slime-signal-<version>-<os>-<cpu>` archives |
 
-`LICENSE` and `THIRD_PARTY_NOTICES` (`scripts/notices.sh`) are in each, and `SHA256SUMS` lists every file. The packages keep MyGo's file names. Windows has no Slime app, only slime-signal.
+`LICENSE` and `THIRD_PARTY_NOTICES` (`scripts/notices.sh`) are in each, and `SHA256SUMS` lists every file. The packages keep MyGo's file names.
 
 ## Signing and notarizing
 
@@ -40,7 +41,7 @@ Repository secrets (Settings, Secrets and variables, Actions). Names only here; 
 
 The job puts the certificate and the notary credentials (the keychain profile `notary`, which `mygo.json` names) in a keychain that lives as long as the job, passes the identity to `scripts/release.sh` as `SLIME_SIGN_IDENTITY`, and MyGo signs `Slime.app` and its libghostty-vt with the hardened runtime and the entitlements of `packaging/macos/entitlements.plist`, submits the disk image to Apple's notary service, waits and staples the ticket. An App Store Connect API key works in place of the Apple ID (`notarytool store-credentials --key --key-id --issuer`); the workflow step would change with it.
 
-Windows has no Slime build, so MyGo's Windows secrets (`MYGO_WINDOWS_CERTIFICATE_PASSWORD`) are not used.
+The Windows build is not code signed yet: MyGo's Windows secrets (`MYGO_WINDOWS_CERTIFICATE_PASSWORD`) are not used, and SmartScreen warns on first run.
 
 ## Auto-updates
 

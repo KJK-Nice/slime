@@ -86,6 +86,33 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Windows: the cross-compile must stay clean (blocking); the test suite on a Windows runner reports but does not
+  # fail the workflow yet, since parts of it assume Unix paths.
+  windows:
+    name: windows
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      SLIME_KEYRING: "off"
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go vet + build (windows/amd64, windows/arm64)
+        shell: bash
+        run: |
+          for arch in amd64 arm64; do
+            GOARCH=$arch go vet ./... && GOARCH=$arch go build -o /dev/null ./cmd/slime
+          done
+
+      - name: go test (does not fail the workflow yet)
+        continue-on-error: true
+        run: go test ./...
+
   lint:
     name: ${{ matrix.check }}
     strategy:

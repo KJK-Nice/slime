@@ -152,6 +152,37 @@ jobs:
           path: dist/*
           retention-days: 5
 
+  # Cross-compiled like Linux; NSIS from apt makes the installer. Not code
+  # signed yet: SmartScreen warns on first run.
+  windows:
+    name: Slime (Windows x86_64)
+    needs: notices
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: notices
+
+      - run: sudo apt-get install -y nsis
+
+      - run: sh scripts/release.sh "$VERSION" windows
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: slime-windows
+          path: dist/*
+          retention-days: 5
+
   signal:
     name: slime-signal (all OSes)
     needs: notices
@@ -179,7 +210,7 @@ jobs:
   publish:
     name: publish the release
     if: github.ref_type == 'tag'
-    needs: [macos, linux, signal]
+    needs: [macos, linux, windows, signal]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

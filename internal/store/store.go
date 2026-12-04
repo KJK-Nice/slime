@@ -477,7 +477,7 @@ func New(path string, opts ...Option) (*Store, error) {
 		path:       path,
 		vaultPath:  filepath.Join(filepath.Dir(path), "keel.vault"),
 		secrets:    map[string]hostSecret{},
-		keyringOff: env.Get(envKeyring) == "off",
+		keyringOff: env.Get(envKeyring) == "off" || paths.Portable(),
 		keychain:   osKeychain{},
 		now:        time.Now,
 	}
