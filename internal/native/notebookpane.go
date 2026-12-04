@@ -318,7 +318,7 @@ var nbSlashItems = func() []editor.Completion {
 		panic(err)
 	}
 	item := func(label, detail, insert string) editor.Completion {
-		return editor.Completion{Label: label, Detail: detail, Insert: insert, FilterText: "/" + strings.ToLower(label), Kind: editor.CompletionKeyword}
+		return editor.Completion{Label: label, Detail: detail, Insert: insert, FilterText: "/" + strings.ToLower(label)}
 	}
 	return []editor.Completion{
 		item("Heading", "##", "## "),
@@ -327,7 +327,7 @@ var nbSlashItems = func() []editor.Completion {
 		item("Bulleted list", "-", "- "),
 		item("Numbered list", "1.", "1. "),
 		item("Quote", ">", "> "),
-		{Label: "Shell block", Detail: "```sh", Snippet: sh, FilterText: "/shell block", Kind: editor.CompletionSnippet},
+		{Label: "Shell block", Detail: "```sh", Snippet: sh, FilterText: "/shell block"},
 		item("Divider", "---", "---\n"),
 	}
 }()
