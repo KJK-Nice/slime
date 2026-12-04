@@ -52,7 +52,7 @@ func TestHistoryListsTheVersionsAndDiffsTheSelectedOneAgainstNow(t *testing.T) {
 func TestHistorySavesFirstAndRestorePostsTheRevAndSaysSo(t *testing.T) {
 	r := nbHistoryRig(t)
 	np := r.openNB(t, "nb1")
-	r.click(t, "Edit")
+	r.nbFocus(t)
 	r.frames(2)
 	r.tt.Type("typed ")
 	r.frames(1)
@@ -220,7 +220,7 @@ func TestThePaletteOpensNotebooksAndNothingTypes(t *testing.T) {
 func TestClosingANotebookPaneSavesWhatWasTypedAndTypesNothing(t *testing.T) {
 	r := nbRig(t, "text\n")
 	np := r.openNB(t, "nb1")
-	r.click(t, "Edit")
+	r.nbFocus(t)
 	r.frames(2)
 	r.tt.Type("late ")
 	r.frames(1)

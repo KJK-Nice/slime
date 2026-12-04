@@ -79,14 +79,14 @@ func notebookName(nb slimeclient.Notebook) string {
 // fence is a fenced block of a notebook's Markdown as slime serve will see it: parsed with MyGo's Markdown parser, never
 // from a rich text model, so two fences next to each other are two fences.
 type fence struct {
-	Index int    // the block's index in the parsed document, which markdown.View reports as CodeBlockView.Index
-	Lang  string // the first word of the info string, lower case
-	Code  string // the lines joined with "\n", with no newline at the end
-	Shell bool   // sh, bash or shell: only these get Type; every fence gets Copy
+	Index      int    // the block's index in the parsed document: the fence's name on its buttons
+	Lang       string // the first word of the info string, lower case
+	Code       string // the lines joined with "\n", with no newline at the end
+	Shell      bool   // sh, bash or shell: only these get Type; every fence gets Copy
+	Start, End int    // the block's bytes in md, fence lines included: where the editor shows its bar
 }
 
-// markdownExt is the syntax markdown.View reads when Options.Extensions is zero: fences are parsed the same way, so a
-// block has the same index in both.
+// markdownExt is MyGo's default Markdown syntax, the one slime serve's fences are read with.
 const markdownExt = parser.Default
 
 // shellLangs are the fence languages that offer Type.
@@ -106,7 +106,7 @@ func fences(md string) (out []fence) {
 			}
 			lang := strings.ToLower(b.Language())
 			code := strings.TrimSuffix(d.Lines(k), "\n")
-			out = append(out, fence{Index: k, Lang: lang, Code: code, Shell: slices.Contains(shellLangs, lang)})
+			out = append(out, fence{Index: k, Lang: lang, Code: code, Shell: slices.Contains(shellLangs, lang), Start: b.Start, End: b.End})
 		}
 	}
 	walk(0)

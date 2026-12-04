@@ -10,14 +10,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/editor"
 
 	"slime/internal/native/layout"
 	"slime/internal/native/slimeclient"
 )
 
 // Notebooks (docs/ui-redesign.md §18). A notebook is one Markdown document kept by slime serve. The pane shows it rendered and, on Edit, as
-// plain Markdown in a text area: the stored text is never passed through a rich text model (docs/native.md "Read and edit").
+// Markdown source in a code editor: the stored text is never passed through a rich text model (docs/native.md "Read and edit").
 //
 // What this file does and does not do:
 //   - The list of notebooks and the text of every open pane live in memory; the workspace file keeps a notebook pane's id
@@ -28,8 +28,6 @@ import (
 //     dialog (notebooktype.go); opening, rendering, editing, saving, restoring and deleting type nothing.
 
 const (
-	notebookReadLimit = 64 * 1024 // a longer notebook opens in Edit: rendering it takes seconds
-
 	// defaultNotebookMD is the starter text of a new notebook. The name is the title, so
 	// it has no H1.
 	defaultNotebookMD = "Write a runbook here.\n\n## Check\n\n1. Numbered lists render as steps\n2. Fenced ```sh or ```bash blocks type into the terminal beside the notebook after you confirm\n\n- Bullet lists render too\n"
@@ -40,13 +38,12 @@ const (
 )
 
 type notebookPane struct {
-	id      string // "" until the first save
-	title   string
-	md      string
-	cellID  string
-	rev     int // the revision this pane loaded or saved last
-	pinned  bool
-	editing bool
+	id     string // "" until the first save
+	title  string
+	md     string
+	cellID string
+	rev    int // the revision this pane loaded or saved last
+	pinned bool
 
 	titleSeen, mdSeen string // what the last frame saw, to find an edit
 	auto              *autosave
@@ -61,8 +58,13 @@ type notebookPane struct {
 	focusEdit bool
 	titleH    ui.Handle
 	editH     ui.Handle
-	opts      *markdown.Options
-	clicked   map[int]time.Time // fence index -> when Copy was pressed (the label shows "Copied" for 2 s)
+	ed        *editor.State // the document's editor, made on the first frame; edSync keeps its text and md together
+	edMD      string        // md as edSync last left it
+	edVer     uint64        // the editor buffer's version edSync last read
+	pv        nbPreview     // the live preview of the buffer's version pvVer
+	pvVer     uint64
+	pvCarets  [][2]int // the caret lines the replacements were made for
+	pvShown   bool     // replacements were set since the text was read
 }
 
 // saveFlight is a save on its way: done closes after res and err are set, on whichever goroutine made the request.
@@ -73,7 +75,7 @@ type saveFlight struct {
 }
 
 func newNotebookState() *notebookPane {
-	return &notebookPane{auto: newAutosave(), clicked: map[int]time.Time{}}
+	return &notebookPane{auto: newAutosave()}
 }
 
 func (n *notebookPane) load(rec slimeclient.Notebook) {
@@ -90,8 +92,29 @@ func (n *notebookPane) load(rec slimeclient.Notebook) {
 	n.failed = false
 }
 
-// dirty is typing that slime serve does not have: a save is pending or running, or the last one failed.
-func (n *notebookPane) dirty() bool { return n.auto.pending() || n.failed }
+// dirty is typing that slime serve does not have: typed but not yet seen by the autosave, a save pending or running,
+// or the last one failed.
+func (n *notebookPane) dirty() bool {
+	n.edSync()
+	return n.md != n.mdSeen || n.auto.pending() || n.failed
+}
+
+// edSync brings Edit's editor and md together. Typing in the editor wins: md takes the editor's text. Otherwise an md
+// that changed under it (a load, a restore) replaces the editor's text and forgets its undo: an undo must never bring
+// back the text before an agent edit or a restore and autosave it over them.
+func (n *notebookPane) edSync() {
+	if n.ed == nil {
+		return
+	}
+	b := n.ed.Buffer
+	if v := b.Version(); v != n.edVer {
+		n.md, n.edVer = b.String(), v
+	} else if n.md != n.edMD {
+		b.Reset(n.md)
+		n.edVer = b.Version()
+	}
+	n.edMD = n.md
+}
 
 // retryFailed makes the typing of a failed save pending again, so a flush (a close, a quit) saves it once more.
 // The autosave timer does not call it: a failed save is not retried on a loop.
@@ -102,6 +125,7 @@ func (n *notebookPane) retryFailed() {
 }
 
 func (n *notebookPane) payload() slimeclient.NotebookSave {
+	n.edSync() // a save takes what was typed this very frame
 	name := strings.TrimSpace(n.title)
 	if name == "" {
 		name = "Notebook"
@@ -217,22 +241,19 @@ func (w *workspace) followNotebooks() {
 
 // ---- opening ----
 
-// newNotebookPane makes a pane for rec, or for a new notebook (nil), which starts in Edit with the starter text.
+// newNotebookPane makes a pane for rec, or for a new notebook (nil) with the starter text. A new or empty notebook takes
+// the keyboard, to type at once.
 func (w *workspace) newNotebookPane(rec *slimeclient.Notebook) *pane {
 	w.seq++
 	p := &pane{id: strconv.Itoa(w.seq), conn: nbConn{}, nb: newNotebookState()}
 	n := p.nb
-	n.opts = &markdown.Options{}
 	if rec != nil {
 		n.load(*rec)
-		// An empty notebook opens in Edit. So does one too big to render quickly: markdown.View lays out every block, which
-		// took about 6 s for 256 KiB (about 1.5 s for 64 KiB) while the text area takes 40 ms.
-		// shortcut: no windowing of the rendered view, upgrade when MyGo's Markdown view windows long documents.
-		n.editing = strings.TrimSpace(n.md) == "" || len(n.md) > notebookReadLimit
+		n.focusEdit = strings.TrimSpace(n.md) == ""
 	} else {
 		n.title, n.md = "Notebook", defaultNotebookMD
 		n.titleSeen, n.mdSeen = n.title, n.md
-		n.editing, n.focusEdit = true, true
+		n.focusEdit = true
 	}
 	return p
 }

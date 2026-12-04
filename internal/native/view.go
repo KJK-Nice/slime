@@ -77,7 +77,7 @@ func (w *workspace) view(c *ui.Context) {
 	}
 	if t := w.tab(); t != nil && w.wantFocus != "" && !w.modalOpen() {
 		if p := t.panes[w.wantFocus]; p != nil && (t.zoomed == "" || t.zoomed == p.id) {
-			if p.nb != nil && p.nb.editing {
+			if p.nb != nil {
 				p.nb.editH.Focus(c)
 			} else {
 				p.handle.Focus(c)

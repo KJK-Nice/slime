@@ -1,20 +1,20 @@
 package native
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/editor"
 
 	"slime/internal/native/slimeclient"
 )
 
-// A notebook pane: the pane bar, the
-// review banner of an agent edit, the title, the meta line, a rule and the document. The document is shown rendered; Edit
-// (or a double click on it) shows the Markdown as plain text in a text area, and Done, Escape or ⌘↵ shows it rendered
-// again. The text is stored as typed: it never passes through a rich text model (docs/native.md "Read and edit").
+// A notebook pane: the pane bar, the review banner of an agent edit, the title, the meta line, a rule and the document.
+// The document is one editor that reads as rendered and is typed into in place (notebookpreview.go). The text is stored
+// as typed: it never passes through a rich text model (docs/native.md "Read and edit").
 
 const nbFenceBar = sizeControlSm // the bar over a code block
 
@@ -71,6 +71,7 @@ func (w *workspace) tileNotebook(c *ui.Context, t *tab, p *pane, multi bool, fit
 func (w *workspace) nbFrame(c *ui.Context, p *pane) {
 	n := p.nb
 	now := c.Now()
+	n.edSync()
 	if n.title != n.titleSeen || n.md != n.mdSeen {
 		n.titleSeen, n.mdSeen = n.title, n.md
 		n.auto.edit(now)
@@ -96,13 +97,9 @@ func (w *workspace) notebookBody(c *ui.Context, t *tab, p *pane) {
 			}
 			// The title is the notebook's name: an editable field.
 			ui.TextInputBase(c, &n.title).Label("Rename notebook").TextColor(ink).FontSize(displaySize).FontWeight(weightSemibold).FillWidth().Bind(&n.titleH)
-			w.notebookMeta(c, t, p, rec, saved)
+			w.notebookMeta(c, t, rec, saved)
 			ui.Box(c).FillWidth().Height(1).Background(line).Shrink(0).Margin(space4, 0, space1)
-			if n.editing {
-				w.notebookEditor(c, p)
-			} else {
-				w.notebookRead(c, t, p)
-			}
+			w.notebookEditor(c, t, p)
 		})
 	})
 }
@@ -148,9 +145,8 @@ func agentWhen(rec slimeclient.Notebook) string {
 }
 
 // notebookMeta is the line under the title: Notebook · Updated Mon D · the terminal fences type into (or "No terminal in
-// this tab") · Private · History · the Edited by agent badge; and Edit or Done.
-func (w *workspace) notebookMeta(c *ui.Context, t *tab, p *pane, rec slimeclient.Notebook, saved bool) {
-	n := p.nb
+// this tab") · Private · History · the Edited by agent badge.
+func (w *workspace) notebookMeta(c *ui.Context, t *tab, rec slimeclient.Notebook, saved bool) {
 	sep := func() { text(c, "·", inkFaint, captionSize, weightRegular) }
 	ui.Row(c).FillWidth().Gap(space2).Wrap().AlignItems(ui.Center).Margin(space2, 0, 0).Label("notebook meta").Children(func() {
 		caption(c, "Notebook", inkMuted)
@@ -183,14 +179,6 @@ func (w *workspace) notebookMeta(c *ui.Context, t *tab, p *pane, rec slimeclient
 				tag(c, "Edited by agent", signalSoft, signal)
 			}
 		}
-		ui.Spacer(c)
-		if n.editing {
-			if textBtn(c, "Done", btnDefault) {
-				w.act(func() { w.nbDone(p) })
-			}
-		} else if textBtn(c, "Edit", btnDefault) {
-			w.act(func() { w.nbEdit(p) })
-		}
 	})
 }
 
@@ -222,107 +210,173 @@ func (w *workspace) metaButton(c *ui.Context, glyph, name string, on bool, tipOn
 	}
 }
 
-// nbEdit shows the Markdown as text (Edit, a double click, or a new or empty notebook).
-func (w *workspace) nbEdit(p *pane) {
-	p.nb.editing, p.nb.focusEdit = true, true
-}
-
-// nbDone shows the document rendered again, after saving what was typed.
-func (w *workspace) nbDone(p *pane) {
+// notebookEditor is the document: MyGo's code editor on the stored Markdown with the live preview over it, in the
+// interface font, filling the pane. Lists, tasks and quotes continue on Enter, / at the start of a line offers blocks,
+// ⌘F finds, and it lays out only the lines in view, so a long notebook types as fast as a short one.
+func (w *workspace) notebookEditor(c *ui.Context, t *tab, p *pane) {
 	n := p.nb
-	if !n.editing {
-		return
+	if n.ed == nil {
+		b := editor.NewBuffer(n.md)
+		b.SetLanguage(editor.LanguageFor("notebook.md"))
+		n.ed = &editor.State{Buffer: b, SoftWrap: true, LineNumbers: editor.LineNumbersOff, NoFolding: true, NoActiveLine: true,
+			Label: "Markdown document", Placeholder: "Write, or type / for a heading, a to-do or a shell block",
+			Font: ui.Font{Family: "system-ui", Size: uiFontSize}}
+		n.edMD, n.edVer = n.md, b.Version()
+		n.pvVer = b.Version() + 1 // not read yet: any version but this one
 	}
-	n.editing = false
-	w.nbFlush(p, nil)
-	w.wantFocus = p.id
-}
-
-// notebookEditor is the Markdown source as plain text: a text area in the mono font filling the pane.
-func (w *workspace) notebookEditor(c *ui.Context, p *pane) {
-	n := p.nb
-	ui.Column(c).Grow(1).FillWidth().MinHeight(0).Margin(space3, 0, space4).Padding(space1_5, space2).Radius(radiusSm).Background(stage).Border(1, lineStrong).Children(func() {
-		ta := ui.TextAreaBase(c, &n.md).Label("Markdown document").Placeholder("Markdown document").PlaceholderColor(inkFaint).TextColor(ink).
-			FontSize(captionSize).Font(monoStack).Grow(1).FillWidth().Bind(&n.editH)
-		ta.OnTextKey(func(k ui.TextKey) bool {
-			switch {
-			case k.Key == ui.KeyEscape && k.Mods == 0, k.Key == ui.KeyEnter && k.Mods == ui.Cmd:
-				w.act(func() { w.nbDone(p) })
-				return true
-			}
-			return false
-		})
-	})
+	n.ed.Theme = w.notebookEditorTheme(c)
+	w.nbPreview(t, p)
+	editor.View(c, n.ed).Grow(1).FillWidth().MinHeight(0).Margin(space3, 0, 0).Bind(&n.editH)
 	if n.focusEdit {
 		n.editH.Focus(c)
 		n.focusEdit = false
 	}
 }
 
-// notebookRead is the document rendered: MyGo's Markdown view with a bar over each code block. A double click on it is Edit.
-func (w *workspace) notebookRead(c *ui.Context, t *tab, p *pane) {
-	n := p.nb
-	fs := fences(n.md)
-	n.opts.Theme = w.notebookTheme()
-	n.opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) { w.notebookCodeBlock(c, t, p, fs, b) }
-	n.opts.OnLink = func(url string) {
-		if ui.SafeToOpen(url) {
-			c.Services().OpenURL(url)
+// nbPreview sets the live preview on the editor: read again when the text changed, shown again when the carets moved
+// to other lines. A / just typed at the start of a line opens the block menu.
+func (w *workspace) nbPreview(t *tab, p *pane) {
+	n, st := p.nb, p.nb.ed
+	if v := st.Buffer.Version(); v != n.pvVer {
+		n.pvVer, n.pv, n.pvShown = v, nbPreviewOf(n.md), false
+		st.SetLineStyles(n.pv.styles)
+		st.SetBlocks(w.fenceBars(t, p, n.pv))
+		w.nbSlash(st)
+	} else if carets := caretLines(st); slices.Equal(carets, n.pvCarets) && n.pvShown {
+		return
+	}
+	n.pvCarets, n.pvShown = caretLines(st), true
+	var rs []editor.Replacement
+	for _, m := range n.pv.marks {
+		if m.shown(n.pvCarets) {
+			continue
+		}
+		switch m.kind {
+		case markHide:
+			rs = append(rs, editor.Replacement{Start: m.start, End: m.end})
+		case markBullet:
+			rs = append(rs, editor.Replacement{Start: m.start, End: m.end, Text: "•", Color: inkMuted})
+		case markQuote:
+			rs = append(rs, editor.Replacement{Start: m.start, End: m.end, Text: "▎", Color: lineStrong})
+		case markTask:
+			rs = append(rs, nbTaskBox(st, m))
 		}
 	}
-	doc := ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Label("notebook document")
-	doc.Children(func() {
-		box := ui.Column(c).FillWidth().Padding(0, 0, space6).Label("notebook text")
-		box.Children(func() { markdown.View(c, n.md, n.opts) })
-		if box.DoubleClicked() {
-			w.act(func() { w.nbEdit(p) })
-		}
-	})
+	st.SetReplacements(rs)
 }
 
-// notebookTheme is the Markdown look from the tokens in use.
-func (w *workspace) notebookTheme() *markdown.Theme {
-	return &markdown.Theme{
-		FontSize: uiFontSize * 1.077, CodeFont: monoStack, Text: ink, Muted: inkMuted, Link: haze, Strong: ink,
-		Code: ink, CodeBackground: hoverGround, QuoteBar: line, QuoteText: inkMuted, Rule: line,
-		CodeBlockBackground: stage, CodeBlockBorder: line, CodeBlockRadius: radiusMd, TableBorder: line, TableHeader: hoverGround,
-		Checkbox: accentFill,
+// nbTaskBox shows a task's "- [ ]" as a check box; a click puts x or a space in the brackets of the text itself.
+func nbTaskBox(st *editor.State, m nbMark) editor.Replacement {
+	label, state := "To-do", checkOff
+	if m.done {
+		label, state = "Done", checkOn
 	}
-}
-
-// notebookCodeBlock is one fence: a bar (the language, Copy code, and for a shell fence Type into <pane>) above the code.
-// The fence comes from the stored Markdown parsed by fences, by the block's index, never from what the view reports.
-func (w *workspace) notebookCodeBlock(c *ui.Context, t *tab, p *pane, fs []fence, b *markdown.CodeBlockView) {
-	f, ok := fenceAt(fs, b.Index)
-	if !ok { // the view and fences disagree: Copy what the view holds, and offer no Type
-		f = fence{Index: b.Index, Lang: strings.ToLower(b.Language), Code: strings.TrimSuffix(b.Code(), "\n")}
-	}
-	idx := b.Index
-	lang := b.Language
-	ui.Column(c).FillWidth().Background(stage).Border(1, line).Radius(radiusMd).Clip().Label("fence " + lang).Children(func() {
-		ui.Row(c).FillWidth().Height(nbFenceBar).Padding(0, space1, 0, space3).Gap(space1).AlignItems(ui.Center).Children(func() {
-			text(c, lang, inkMuted, captionSize, weightRegular).Font(monoStack)
-			ui.Spacer(c)
-			copyName := "Copy code"
-			if textBtnAs(c, fenceName(copyName, idx), copyName, btnGhost) {
-				code := f.Code
-				w.act(func() { w.copy(code, "") })
-			}
-			if f.Shell {
-				// The bar always has it: "Type into <pane>", or "Type into pane" with no terminal beside the notebook,
-				// and pressing it then says "Split a terminal beside this notebook first".
-				name, tip := "Type into pane", "Split a terminal beside this notebook first."
-				if term := t.firstTerm(); term != nil {
-					name, tip = "Type into "+term.title(), "Shows the command for "+term.title()+" first. Nothing is typed until you confirm."
-				}
-				ui.Row(c).Shrink(0).Tooltip(tip).Children(func() {
-					if textBtnAs(c, fenceName(name, idx), name, btnGhost) {
-						w.act(func() { w.typeNotebookFence(p, f) })
+	return editor.Replacement{Start: m.start, End: m.end, Label: label, Interactive: true,
+		Content: func(c *ui.Context, e ui.Element, r editor.Replacement) {
+			e.Center().Children(func() {
+				if checkBox(c, label, state, false) {
+					mark := "x"
+					if m.done {
+						mark = " "
 					}
-				})
+					st.Buffer.Edit(editor.Edit{Start: r.End - 2, End: r.End - 1, Text: mark})
+				}
+			})
+		}}
+}
+
+// fenceBars puts a bar above each code block: its language, Copy code, and for a shell block Type into <pane>.
+func (w *workspace) fenceBars(t *tab, p *pane, pv nbPreview) []editor.Block {
+	out := make([]editor.Block, 0, len(pv.fences))
+	for i, f := range pv.fences {
+		out = append(out, editor.Block{Line: pv.lines[i], Above: true, Height: nbFenceBar, Interactive: true, Label: "fence " + f.Lang,
+			Content: func(c *ui.Context, e ui.Element, _ editor.Block) {
+				e.Children(func() { w.fenceBar(c, t, p, f) })
+			}})
+	}
+	return out
+}
+
+// nbSlash opens the block menu when the text before the caret is a / alone on its line.
+func (w *workspace) nbSlash(st *editor.State) {
+	sel := st.Selections()
+	if len(sel) != 1 || sel[0].Start() != sel[0].End() {
+		return
+	}
+	at := sel[0].Head
+	b := st.Buffer
+	pos := b.Pos(at)
+	if before := b.Line(pos.Line)[:pos.Col]; strings.TrimSpace(before) == "/" && strings.HasSuffix(before, "/") {
+		st.ShowCompletions(at-1, nbSlashItems)
+	}
+}
+
+// nbSlashItems are the blocks / offers. Each replaces the / and what was typed after it with the block's Markdown.
+var nbSlashItems = func() []editor.Completion {
+	sh, err := editor.ParseSnippet("```sh\n$0\n```")
+	if err != nil {
+		panic(err)
+	}
+	item := func(label, detail, insert string) editor.Completion {
+		return editor.Completion{Label: label, Detail: detail, Insert: insert, FilterText: "/" + strings.ToLower(label)}
+	}
+	return []editor.Completion{
+		item("Heading", "##", "## "),
+		item("Subheading", "###", "### "),
+		item("To-do", "- [ ]", "- [ ] "),
+		item("Bulleted list", "-", "- "),
+		item("Numbered list", "1.", "1. "),
+		item("Quote", ">", "> "),
+		{Label: "Shell block", Detail: "```sh", Snippet: sh, FilterText: "/shell block"},
+		item("Divider", "---", "---\n"),
+	}
+}()
+
+// notebookEditorTheme is the editor's look in Slime's tokens: the text in ink on the pane's ground, headings in bold,
+// links in haze, code and Markdown marks muted. MyGo's own syntax palette is not ours, so every token kind is set here.
+func (w *workspace) notebookEditorTheme(c *ui.Context) *editor.Theme {
+	th := editor.DefaultTheme(c.Theme())
+	th.Background, th.Text = w.ground(surface), ink
+	th.LineNumber, th.ActiveLineNumber = inkFaint, inkMuted
+	for i := range th.Tokens {
+		th.Tokens[i] = editor.TokenStyle{Color: ink}
+	}
+	th.Tokens[editor.TokenHeading] = editor.TokenStyle{Color: ink, Bold: true}
+	th.Tokens[editor.TokenStrong] = editor.TokenStyle{Color: ink, Bold: true}
+	th.Tokens[editor.TokenEmphasis] = editor.TokenStyle{Color: ink, Italic: true}
+	th.Tokens[editor.TokenLink] = editor.TokenStyle{Color: haze}
+	for _, k := range []editor.TokenKind{editor.TokenCode, editor.TokenComment, editor.TokenMeta, editor.TokenPunctuation} {
+		th.Tokens[k] = editor.TokenStyle{Color: inkMuted}
+	}
+	return th
+}
+
+// fenceBar is one code block's bar: the language, Copy code, and for a shell block Type into <pane>. The fence comes from
+// the stored Markdown parsed by fences, as slime serve will compare it.
+func (w *workspace) fenceBar(c *ui.Context, t *tab, p *pane, f fence) {
+	idx := f.Index
+	ui.Row(c).FillWidth().Height(nbFenceBar).Padding(0, space1, 0, space3).Gap(space1).AlignItems(ui.Center).
+		Background(stage).Radius(radiusSm).Children(func() {
+		text(c, f.Lang, inkMuted, captionSize, weightRegular).Font(monoStack)
+		ui.Spacer(c)
+		copyName := "Copy code"
+		if textBtnAs(c, fenceName(copyName, idx), copyName, btnGhost) {
+			code := f.Code
+			w.act(func() { w.copy(code, "") })
+		}
+		if f.Shell {
+			// The bar always has it: "Type into <pane>", or "Type into pane" with no terminal beside the notebook,
+			// and pressing it then says "Split a terminal beside this notebook first".
+			name, tip := "Type into pane", "Split a terminal beside this notebook first."
+			if term := t.firstTerm(); term != nil {
+				name, tip = "Type into "+term.title(), "Shows the command for "+term.title()+" first. Nothing is typed until you confirm."
 			}
-		})
-		b.Body(c)
+			ui.Row(c).Shrink(0).Tooltip(tip).Children(func() {
+				if textBtnAs(c, fenceName(name, idx), name, btnGhost) {
+					w.act(func() { w.typeNotebookFence(p, f) })
+				}
+			})
+		}
 	})
 }
 

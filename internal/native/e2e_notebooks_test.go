@@ -87,32 +87,31 @@ func TestE2ENotebookCreateEditReopen(t *testing.T) {
 	e.click("New notebook")
 	e.pump(func() bool {
 		return len(e.w.notebookPanes()) == 1 && e.w.notebookPanes()[0].nb.id != "" && e.tt.Focused("Markdown document")
-	}, "a new notebook in Edit")
+	}, "a new notebook with the keyboard")
 	np := e.w.notebookPanes()[0]
-	if !np.nb.editing || np.nb.md != defaultNotebookMD {
-		t.Fatalf("editing %v md %q", np.nb.editing, np.nb.md)
+	if np.nb.md != defaultNotebookMD {
+		t.Fatalf("md %q", np.nb.md)
 	}
 	// Replace the text: a heading and two fences with nothing between them.
 	md := "# Release\n\nCheck the disk, then the load.\n\n```sh\ndf -h\n```\n```sh\nuptime\n```\n"
 	e.key(ui.Cmd, ui.KeyA)
 	e.tt.Type(md)
 	e.step()
-	e.click("Done")
-	e.pump(func() bool { return !np.nb.auto.pending() && e.serverNotebook(np.nb.id).Markdown() == md }, "the typed Markdown on the server")
+	e.pumpClock(func() bool { return !np.nb.auto.pending() && e.serverNotebook(np.nb.id).Markdown() == md }, "the typed Markdown on the server")
 	got := e.serverNotebook(np.nb.id)
 	if got.Markdown() != md || len(got.Cells) != 1 {
 		t.Fatalf("the server holds %q (%d cells), want exactly what was typed %q", got.Markdown(), len(got.Cells), md)
 	}
-	if np.nb.editing || !e.tt.HasText("Release") || !e.tt.HasText("Check the disk, then the load.") || e.tt.HasText("# Release") {
-		t.Fatalf("not rendered after Done: %q", e.tt.Texts())
+	if !hiddenAt(np, 0) { // the caret is at the end: the heading reads without its #
+		t.Fatalf("# shows off the caret's line: %+v", np.nb.ed.Replacements())
 	}
 	// Close the pane, and open it again from the sidebar.
 	e.click("Close pane")
 	e.pump(func() bool { return len(e.w.notebookPanes()) == 0 }, "the notebook closed")
 	np2 := e.openNotebookFromSidebar("Notebook")
-	e.pump(func() bool { return e.tt.HasText("Release") && e.tt.HasText("df -h") && e.tt.HasText("uptime") }, "the document rendered again")
-	if np2.nb.editing || np2.nb.md != md {
-		t.Fatalf("reopened: editing %v md %q", np2.nb.editing, np2.nb.md)
+	e.pump(func() bool { return np2.nb.ed != nil && np2.nb.ed.Buffer.String() == md && e.hasLabel("fence sh") }, "the document again, with its fence bars")
+	if np2.nb.md != md {
+		t.Fatalf("reopened: md %q", np2.nb.md)
 	}
 	copies := 0
 	for _, s := range e.tt.Texts() {
@@ -135,7 +134,7 @@ func TestE2ENotebookTypeOneLineFence(t *testing.T) {
 	sid := e.openLocal()
 	id := e.apiNotebook("Disk check", "Look at the disk.\n\n```sh\ndf -h\n```\n")
 	np := e.openNotebookFromSidebar("Disk check")
-	e.pump(func() bool { return len(e.w.activeTab().panes) == 2 && e.tt.HasText("df -h") }, "the notebook beside the shell")
+	e.pump(func() bool { return len(e.w.activeTab().panes) == 2 && e.nbHas("df -h") }, "the notebook beside the shell")
 	fs := fences(np.nb.md)
 	e.click(fenceName("Type into Local Shell", fs[0].Index))
 	e.pump(func() bool { return strings.Contains(e.scrollback(sid), "df -h") }, "df -h on the prompt line")
@@ -171,7 +170,7 @@ func TestE2ENotebookTypeTwoLineFenceThroughTheDialog(t *testing.T) {
 	sid := e.openLocal()
 	e.apiNotebook("Two lines", "```sh\necho nb-$((40+2))\necho second-line\n```\n")
 	np := e.openNotebookFromSidebar("Two lines")
-	e.pump(func() bool { return e.tt.HasText("second-line") }, "the notebook")
+	e.pump(func() bool { return e.nbHas("second-line") }, "the notebook")
 	fs := fences(np.nb.md)
 	e.click(fenceName("Type into Local Shell", fs[0].Index))
 	e.pump(func() bool { return e.w.approveOpen() && e.hasLabel("dialog "+approveTitle) }, "the dialog")
@@ -205,7 +204,7 @@ func TestE2ENotebookPlaceholderRefused(t *testing.T) {
 	sid := e.openLocal()
 	e.apiNotebook("Placeholder", "```sh\necho keel-ph [secret:1]\n```\n")
 	np := e.openNotebookFromSidebar("Placeholder")
-	e.pump(func() bool { return e.tt.HasText("keel-ph") }, "the notebook")
+	e.pump(func() bool { return e.nbHas("keel-ph") }, "the notebook")
 	before := e.scrollback(sid)
 	fs := fences(np.nb.md)
 	e.click(fenceName("Type into Local Shell", fs[0].Index))
@@ -224,7 +223,7 @@ func TestE2ENotebookAdjacentFencesStaySeparate(t *testing.T) {
 	sid := e.openLocal()
 	e.apiNotebook("Adjacent", "```sh\nuptime\n```\n```sh\ndf -h\n```\n")
 	np := e.openNotebookFromSidebar("Adjacent")
-	e.pump(func() bool { return e.tt.HasText("uptime") && e.tt.HasText("df -h") }, "the notebook")
+	e.pump(func() bool { return e.nbHas("uptime") && e.nbHas("df -h") }, "the notebook")
 	fs := fences(np.nb.md)
 	if len(fs) != 2 {
 		t.Fatalf("fences %+v", fs)
@@ -349,9 +348,19 @@ func TestE2ENotebookRestoredWithTheWorkspace(t *testing.T) {
 	}
 	e2 := newWin(t, addr, dir, nil)
 	e2.pump(func() bool { return e2.w.tabCount() == 1 && len(e2.w.activeTab().panes) == 2 }, "the tab with its two panes")
-	e2.pump(func() bool { return e2.tt.HasText("a sentence that only the server may keep") }, "the notebook text, read from the server")
+	e2.pump(func() bool { return e2.nbHas("a sentence that only the server may keep") }, "the notebook text, read from the server")
 	if got := e2.sidOf(0); got != sid && !slices.Contains(e2.sessionIDs(), sid) {
 		t.Errorf("the shell did not come back: %s", got)
 	}
 	e2.shot("TestE2ENotebookRestoredWithTheWorkspace")
+}
+
+// nbHas reports whether an open notebook's document holds s: the editor's text is not among the tester's texts.
+func (e *win) nbHas(s string) bool {
+	for _, p := range e.w.notebookPanes() {
+		if p.nb.ed != nil && strings.Contains(p.nb.ed.Buffer.String(), s) {
+			return true
+		}
+	}
+	return false
 }

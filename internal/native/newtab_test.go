@@ -139,6 +139,7 @@ func TestRecentCardTextStaysInsideTheCard(t *testing.T) {
 			r.w.prefs.UISize = size
 			r.tt.SetSize(width, 720)
 			r.w.activeTab().start.query = "production" // the card of a host that is not a recent one
+			r.w.sidebar = false                        // else Find meets the host's sidebar row first, not the card's text
 			r.tt.Frame()
 			r.tt.Frame()
 			card, ok := r.tt.Find("start card " + long.Name)
