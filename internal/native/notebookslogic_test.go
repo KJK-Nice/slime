@@ -2,6 +2,7 @@ package native
 
 import (
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -300,5 +301,28 @@ func TestWakeIsTheTimeUntilTheNextSave(t *testing.T) {
 	a.edit(now.Add(4500 * time.Millisecond))
 	if got := a.wake(now.Add(4500 * time.Millisecond)); got != 500*time.Millisecond {
 		t.Fatalf("wake %v", got)
+	}
+}
+
+// The live preview never hides or replaces anything inside a code block: a command reads exactly as it is stored and
+// typed. Only the block's ``` lines read as its bar. An image keeps its source: the window fetches nothing.
+func TestThePreviewLeavesCodeAsTypedAndHidesOnlyMarksOutsideIt(t *testing.T) {
+	md := "## Title\n\nA **bold** [link](https://x.test) ![pic](https://x.test/p.png)\n\n```sh\necho **x** [a](b) # c\n- [ ] not a task\n```\n- [x] done\n"
+	pv := nbPreviewOf(md)
+	code := strings.Index(md, "echo")
+	codeEnd := strings.Index(md, "\n```\n-") + 1
+	var hidden []string
+	for _, m := range pv.marks {
+		if m.start < codeEnd && code < m.end {
+			t.Errorf("mark %q inside the code block", md[m.start:m.end])
+		}
+		hidden = append(hidden, md[m.start:m.end])
+	}
+	want := []string{"## ", "**", "**", "[", "](https://x.test)", "```sh\n", "```\n", "- [x]"}
+	if !slices.Equal(hidden, want) {
+		t.Fatalf("marks %q, want %q", hidden, want)
+	}
+	if len(pv.fences) != 1 || pv.lines[0] != 4 {
+		t.Fatalf("fences %+v at lines %v", pv.fences, pv.lines)
 	}
 }

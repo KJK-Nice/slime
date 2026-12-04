@@ -11,7 +11,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"slime/internal/native/layout"
 	"slime/internal/native/slimeclient"
@@ -29,8 +28,6 @@ import (
 //     dialog (notebooktype.go); opening, rendering, editing, saving, restoring and deleting type nothing.
 
 const (
-	notebookReadLimit = 64 * 1024 // a longer notebook opens in Edit: rendering it takes seconds
-
 	// defaultNotebookMD is the starter text of a new notebook. The name is the title, so
 	// it has no H1.
 	defaultNotebookMD = "Write a runbook here.\n\n## Check\n\n1. Numbered lists render as steps\n2. Fenced ```sh or ```bash blocks type into the terminal beside the notebook after you confirm\n\n- Bullet lists render too\n"
@@ -41,13 +38,12 @@ const (
 )
 
 type notebookPane struct {
-	id      string // "" until the first save
-	title   string
-	md      string
-	cellID  string
-	rev     int // the revision this pane loaded or saved last
-	pinned  bool
-	editing bool
+	id     string // "" until the first save
+	title  string
+	md     string
+	cellID string
+	rev    int // the revision this pane loaded or saved last
+	pinned bool
 
 	titleSeen, mdSeen string // what the last frame saw, to find an edit
 	auto              *autosave
@@ -62,11 +58,13 @@ type notebookPane struct {
 	focusEdit bool
 	titleH    ui.Handle
 	editH     ui.Handle
-	ed        *editor.State // Edit's code editor, made on the first Edit; edSync keeps its text and md together
+	ed        *editor.State // the document's editor, made on the first frame; edSync keeps its text and md together
 	edMD      string        // md as edSync last left it
 	edVer     uint64        // the editor buffer's version edSync last read
-	opts      *markdown.Options
-	clicked   map[int]time.Time // fence index -> when Copy was pressed (the label shows "Copied" for 2 s)
+	pv        nbPreview     // the live preview of the buffer's version pvVer
+	pvVer     uint64
+	pvCarets  [][2]int // the caret lines the replacements were made for
+	pvShown   bool     // replacements were set since the text was read
 }
 
 // saveFlight is a save on its way: done closes after res and err are set, on whichever goroutine made the request.
@@ -77,7 +75,7 @@ type saveFlight struct {
 }
 
 func newNotebookState() *notebookPane {
-	return &notebookPane{auto: newAutosave(), clicked: map[int]time.Time{}}
+	return &notebookPane{auto: newAutosave()}
 }
 
 func (n *notebookPane) load(rec slimeclient.Notebook) {
@@ -243,22 +241,19 @@ func (w *workspace) followNotebooks() {
 
 // ---- opening ----
 
-// newNotebookPane makes a pane for rec, or for a new notebook (nil), which starts in Edit with the starter text.
+// newNotebookPane makes a pane for rec, or for a new notebook (nil) with the starter text. A new or empty notebook takes
+// the keyboard, to type at once.
 func (w *workspace) newNotebookPane(rec *slimeclient.Notebook) *pane {
 	w.seq++
 	p := &pane{id: strconv.Itoa(w.seq), conn: nbConn{}, nb: newNotebookState()}
 	n := p.nb
-	n.opts = &markdown.Options{}
 	if rec != nil {
 		n.load(*rec)
-		// An empty notebook opens in Edit. So does one too big to render quickly: markdown.View lays out every block, which
-		// took about 6 s for 256 KiB (about 1.5 s for 64 KiB) while the text area takes 40 ms.
-		// shortcut: no windowing of the rendered view, upgrade when MyGo's Markdown view windows long documents.
-		n.editing = strings.TrimSpace(n.md) == "" || len(n.md) > notebookReadLimit
+		n.focusEdit = strings.TrimSpace(n.md) == ""
 	} else {
 		n.title, n.md = "Notebook", defaultNotebookMD
 		n.titleSeen, n.mdSeen = n.title, n.md
-		n.editing, n.focusEdit = true, true
+		n.focusEdit = true
 	}
 	return p
 }

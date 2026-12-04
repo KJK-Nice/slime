@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
 
 	"slime/internal/limits"
 	"slime/internal/native/slimeclient"
@@ -25,6 +24,20 @@ func (r *rig) openNB(t *testing.T, id string) *pane {
 	r.w.openNotebook(id)
 	r.frames(3)
 	return r.nbPane(t)
+}
+
+// nbFocus gives the notebook's editor the keyboard, as a click in the text does.
+func (r *rig) nbFocus(t *testing.T) {
+	t.Helper()
+	r.nbPane(t).nb.focusEdit = true
+	r.frames(2)
+}
+
+// nbSave saves what was typed now, as closing the pane or a Type does, without waiting for the autosave.
+func (r *rig) nbSave(t *testing.T) {
+	t.Helper()
+	r.w.nbFlush(r.nbPane(t), nil)
+	r.frames(3)
 }
 
 // typeBtns lists the "Type into …" buttons on screen.
@@ -46,15 +59,23 @@ func (r *rig) copyBtns() (out []string) {
 	return out
 }
 
-func TestReadModeShowsAHeadingAListAndTwoAdjacentFencesAsTwoBlocksWithTheirOwnBars(t *testing.T) {
+func TestTheDocumentShowsTwoAdjacentFencesAsTwoBlocksWithTheirOwnBars(t *testing.T) {
 	r := nbRig(t, twoFences)
-	r.openNB(t, "nb1")
-	if miss := r.lacks("Deploy", "Steps:", "check disk", "restart", "df -h", "uptime", "x := 1", "Edit", "Updated Mar 4", "History", "Agent can read"); len(miss) > 0 {
+	np := r.openNB(t, "nb1")
+	if miss := r.lacks("Deploy", "Markdown document", "Updated Mar 4", "History", "Agent can read"); len(miss) > 0 {
 		t.Fatalf("missing %q in %q", miss, r.tt.Texts())
+	}
+	if np.nb.ed.Buffer.String() != twoFences {
+		t.Fatalf("the editor holds %q, not the stored text", np.nb.ed.Buffer.String())
 	}
 	fs := fences(twoFences)
 	if len(fs) != 3 {
 		t.Fatalf("fences %+v", fs)
+	}
+	for _, f := range fs { // with no caret in the text, a fence's ``` lines read as its bar
+		if !hiddenAt(np, f.Start) {
+			t.Errorf("fence %q: its opening line shows", f.Lang)
+		}
 	}
 	for _, f := range fs {
 		if !r.tt.HasText(fenceName("Copy code", f.Index)) {
@@ -130,28 +151,42 @@ func TestWithNoTerminalBesideItAShellFenceHasATypeButtonThatSaysSplitATerminalFi
 	}
 }
 
-func TestEditTypeDoneShowsTheChangeRenderedAndSavesOnceWithTheLoadedRev(t *testing.T) {
+// hiddenAt reports whether the editor shows the text at byte offset off as something else (a mark of the live preview).
+func hiddenAt(np *pane, off int) bool {
+	for _, r := range np.nb.ed.Replacements() {
+		if r.Start <= off && off < r.End {
+			return true
+		}
+	}
+	return false
+}
+
+func TestTypingInPlaceReadsRenderedOffTheCaretLineAndSavesOnceWithTheLoadedRev(t *testing.T) {
 	r := nbRig(t, "plain words\n")
 	np := r.openNB(t, "nb1")
-	r.click(t, "Edit")
-	r.frames(2)
-	if !np.nb.editing || !r.tt.Focused("Markdown document") {
-		t.Fatalf("not editing, or the text has no keyboard: editing %v", np.nb.editing)
+	r.nbFocus(t)
+	if !r.tt.Focused("Markdown document") {
+		t.Fatal("the text has no keyboard")
 	}
-	r.tt.Key(ui.Cmd, ui.KeyEnd) // the end of the text
+	r.tt.Key(ui.Cmd, ui.KeyDown) // the end of the text
 	r.tt.Type("## Added heading\n")
 	r.frames(2)
-	if !strings.Contains(np.nb.md, "## Added heading") {
+	at := strings.Index(np.nb.md, "## Added heading")
+	if at < 0 {
 		t.Fatalf("md %q", np.nb.md)
 	}
 	if r.fb.nb.reqsWith("put") != 0 {
 		t.Fatalf("saved before the quiet time: %v", r.fb.nb.reqs)
 	}
-	r.click(t, "Done")
-	r.frames(3)
-	if np.nb.editing || !r.tt.HasText("Added heading") || r.tt.HasText("## Added heading") {
-		t.Fatalf("not rendered: editing %v texts %q", np.nb.editing, r.tt.Texts())
+	if !hiddenAt(np, at) { // the caret is on the next line: the heading reads without its ##
+		t.Fatalf("## shows off the caret's line: %+v", np.nb.ed.Replacements())
 	}
+	r.tt.Key(0, ui.KeyUp)
+	r.frames(2)
+	if hiddenAt(np, at) {
+		t.Fatal("## hidden on the caret's line: it shows there, to edit")
+	}
+	r.nbSave(t)
 	if got := r.fb.nb.reqs; !slices.Equal(got, []string{"put nb1 rev=1"}) {
 		t.Fatalf("saves %v: one, with the revision the pane loaded", got)
 	}
@@ -164,8 +199,6 @@ func TestEditTypeDoneShowsTheChangeRenderedAndSavesOnceWithTheLoadedRev(t *testi
 		t.Error("editing wrote into the session")
 	}
 	// The next save carries the new revision.
-	r.click(t, "Edit")
-	r.frames(2)
 	r.tt.Type("more ")
 	r.tt.Advance(autosaveIdle + time.Second)
 	r.frames(3)
@@ -174,11 +207,10 @@ func TestEditTypeDoneShowsTheChangeRenderedAndSavesOnceWithTheLoadedRev(t *testi
 	}
 }
 
-func TestAutosaveWaitsForTheQuietTimeAndEscapeAndCmdEnterLeaveEdit(t *testing.T) {
+func TestAutosaveWaitsForTheQuietTime(t *testing.T) {
 	r := nbRig(t, "text\n")
-	np := r.openNB(t, "nb1")
-	r.click(t, "Edit")
-	r.frames(2)
+	r.openNB(t, "nb1")
+	r.nbFocus(t)
 	r.tt.Type("a")
 	r.frames(1)
 	r.tt.Advance(500 * time.Millisecond)
@@ -191,42 +223,15 @@ func TestAutosaveWaitsForTheQuietTimeAndEscapeAndCmdEnterLeaveEdit(t *testing.T)
 	if r.fb.nb.reqsWith("put") != 1 {
 		t.Fatalf("not saved after 1 s of quiet: %v", r.fb.nb.reqs)
 	}
-	r.tt.Key(0, ui.KeyEscape)
-	r.frames(2)
-	if np.nb.editing {
-		t.Error("Escape did not leave Edit")
-	}
-	r.click(t, "Edit")
-	r.frames(2)
-	r.tt.Key(ui.Cmd, ui.KeyEnter)
-	r.frames(2)
-	if np.nb.editing {
-		t.Error("⌘↵ did not leave Edit")
-	}
 }
 
-func TestADoubleClickOnTheDocumentIsEdit(t *testing.T) {
-	r := nbRig(t, "Some words to read here\n")
-	np := r.openNB(t, "nb1")
-	rc, ok := r.tt.Find("notebook text")
-	if !ok {
-		t.Fatalf("no document: %q", r.tt.Texts())
-	}
-	r.tt.ClickAt(rc.X+rc.W/2, rc.Y+rc.H/2)
-	r.tt.ClickAt(rc.X+rc.W/2, rc.Y+rc.H/2)
-	r.frames(3)
-	if !np.nb.editing {
-		t.Fatal("a double click did not open Edit")
-	}
-}
-
-func TestANewNotebookStartsInEditWithTheStarterTextAndIsSaved(t *testing.T) {
+func TestANewNotebookTakesTheKeyboardWithTheStarterTextAndIsSaved(t *testing.T) {
 	r := nbRig(t)
 	r.w.newNotebook()
 	r.frames(3)
 	np := r.nbPane(t)
-	if !np.nb.editing || np.nb.md != defaultNotebookMD || np.nb.id == "" {
-		t.Fatalf("editing %v id %q", np.nb.editing, np.nb.id)
+	if np.nb.md != defaultNotebookMD || np.nb.id == "" {
+		t.Fatalf("md %q id %q", np.nb.md, np.nb.id)
 	}
 	if !slices.Equal(r.fb.nb.reqs, []string{"post Notebook"}) {
 		t.Fatalf("reqs %v", r.fb.nb.reqs)
@@ -398,12 +403,12 @@ func TestAFollowedPaneCannotBeTypedIntoFromANotebook(t *testing.T) {
 func TestATypeFlushesTheSavedNotebookFirstSoKeelServeComparesTheStoredText(t *testing.T) {
 	r := nbRig(t, "```sh\ndf -h\n```\n")
 	np := r.openNB(t, "nb1")
-	r.click(t, "Edit")
+	r.nbFocus(t)
 	r.frames(2)
 	r.tt.Type("edited") // the editor's caret starts at the top: a line of its own keeps the fence whole
 	r.tt.Key(0, ui.KeyEnter)
 	r.frames(1)
-	r.click(t, "Done")
+	r.nbSave(t)
 	r.frames(2)
 	fs := fences(np.nb.md)
 	puts := r.fb.nb.reqsWith("put")
@@ -420,13 +425,58 @@ func TestATypeFlushesTheSavedNotebookFirstSoKeelServeComparesTheStoredText(t *te
 	}
 }
 
-// Edit is MyGo's code editor on the Markdown: Enter continues a list, Esc and ⌘↵ are Done, what was typed is what is
-// saved, and a change from slime serve to a pane with no typing reaches the open editor.
-func TestEditIsACodeEditorThatContinuesListsAndSavesWhatWasTyped(t *testing.T) {
+// A task off the caret's line is a check box; a click ticks it in the stored text, and the text is saved.
+func TestATaskIsACheckBoxThatTicksTheStoredText(t *testing.T) {
+	r := nbRig(t, "Steps\n\n- [ ] drain\n")
+	np := r.openNB(t, "nb1")
+	r.frames(2)
+	if err := r.tt.Click("To-do"); err != nil {
+		t.Fatalf("no check box: %v in %q", err, r.tt.Texts())
+	}
+	r.frames(2)
+	if np.nb.md != "Steps\n\n- [x] drain\n" {
+		t.Fatalf("md %q after a click on the box", np.nb.md)
+	}
+	r.nbSave(t)
+	if r.fb.nb.list[0].Cells[0].Body != "Steps\n\n- [x] drain\n" {
+		t.Fatalf("saved %q", r.fb.nb.list[0].Cells[0].Body)
+	}
+}
+
+// A / alone at the start of a line opens the block menu; what is typed after it filters, and Enter puts the block's
+// Markdown in place of the / and the filter. A / in a sentence opens nothing.
+func TestASlashAtTheStartOfALineOffersBlocks(t *testing.T) {
+	r := nbRig(t, "intro\n")
+	np := r.openNB(t, "nb1")
+	r.nbFocus(t)
+	r.tt.Key(ui.Cmd, ui.KeyDown)
+	r.tt.Type("/")
+	r.frames(2)
+	for _, s := range []string{"Heading", "To-do", "Shell block"} {
+		if !r.tt.HasText(s) {
+			t.Fatalf("no %q in the block menu: %q", s, r.tt.Texts())
+		}
+	}
+	r.tt.Type("to")
+	r.frames(1)
+	r.tt.Key(0, ui.KeyEnter)
+	r.frames(2)
+	if np.nb.md != "intro\n- [ ] " {
+		t.Fatalf("md %q: To-do replaces /to with its Markdown", np.nb.md)
+	}
+	r.tt.Type("a/b")
+	r.frames(2)
+	if r.tt.HasText("Shell block") {
+		t.Fatal("a / inside a line opened the block menu")
+	}
+}
+
+// The document is MyGo's code editor on the Markdown: Enter continues a list, what was typed is what is saved, and a
+// change from slime serve to a pane with no typing reaches the editor.
+func TestTheDocumentIsACodeEditorThatContinuesListsAndSavesWhatWasTyped(t *testing.T) {
 	r := nbRig(t, "- one\n")
 	np := r.openNB(t, "nb1")
-	r.click(t, "Edit")
-	r.frames(2)
+	r.nbFocus(t)
 	r.tt.Key(ui.Cmd, ui.KeyDown) // the end of the document, after "- one"
 	r.tt.Key(0, ui.KeyLeft)      // before the trailing newline
 	r.tt.Key(0, ui.KeyEnter)
@@ -435,18 +485,12 @@ func TestEditIsACodeEditorThatContinuesListsAndSavesWhatWasTyped(t *testing.T) {
 	if np.nb.md != "- one\n- two\n" {
 		t.Fatalf("md %q: Enter in a list item starts the next item", np.nb.md)
 	}
-	r.tt.Key(0, ui.KeyEscape)
-	r.frames(3)
-	if np.nb.editing {
-		t.Fatal("Esc left Edit open")
-	}
+	r.nbSave(t)
 	if !slices.Contains(r.fb.nb.reqs, "put nb1 rev=1") || r.fb.nb.list[0].Cells[0].Body != "- one\n- two\n" {
-		t.Fatalf("Done did not save the typing: reqs %v body %q", r.fb.nb.reqs, r.fb.nb.list[0].Cells[0].Body)
+		t.Fatalf("the typing was not saved: reqs %v body %q", r.fb.nb.reqs, r.fb.nb.list[0].Cells[0].Body)
 	}
 
-	// Back in Edit, a change from slime serve shows in the editor, and the next keys edit that text.
-	r.click(t, "Edit")
-	r.frames(2)
+	// A change from slime serve shows in the editor, and the next keys edit that text.
 	rev := r.fb.nb.list[0].Rev
 	r.fb.nb.list[0].Cells[0].Body, r.fb.nb.list[0].Rev = "server\n", rev+1
 	r.w.reloadNotebooks()
@@ -461,17 +505,16 @@ func TestEditIsACodeEditorThatContinuesListsAndSavesWhatWasTyped(t *testing.T) {
 	}
 	r.tt.Key(ui.Cmd, ui.KeyUp)
 	r.tt.Type("# ")
-	r.tt.Key(ui.Cmd, ui.KeyEnter)
-	r.frames(3)
-	if np.nb.editing || np.nb.md != "# server\n" || r.fb.nb.list[0].Cells[0].Body != "# server\n" {
-		t.Fatalf("⌘↵: editing %v md %q body %q", np.nb.editing, np.nb.md, r.fb.nb.list[0].Cells[0].Body)
+	r.nbSave(t)
+	if np.nb.md != "# server\n" || r.fb.nb.list[0].Cells[0].Body != "# server\n" {
+		t.Fatalf("md %q body %q", np.nb.md, r.fb.nb.list[0].Cells[0].Body)
 	}
 }
 
 func TestAChangeOnTheServerWhileTypingKeepsTheTypingAndSaysSoWhenTheAgentMadeIt(t *testing.T) {
 	r := nbRig(t, "original\n")
 	np := r.openNB(t, "nb1")
-	r.click(t, "Edit")
+	r.nbFocus(t)
 	r.frames(2)
 	np.nb.auto.edit(time.Now()) // an edit is waiting
 	np.nb.md += "mine\n"
@@ -487,7 +530,7 @@ func TestAChangeOnTheServerWhileTypingKeepsTheTypingAndSaysSoWhenTheAgentMadeIt(
 	}
 	// The next save carries the revision the pane loaded; slime serve says it replaced an agent edit.
 	r.fb.nb.replaced = true
-	r.click(t, "Done")
+	r.nbSave(t)
 	r.frames(3)
 	if !slices.Contains(r.fb.nb.reqs, "put nb1 rev=1") || !r.tt.HasText(msgOverAgent) {
 		t.Fatalf("reqs %v texts %q", r.fb.nb.reqs, r.tt.Texts())
@@ -498,7 +541,7 @@ func TestAChangeOnTheServerWhileTypingKeepsTheTypingAndSaysSoWhenTheAgentMadeIt(
 	r2.fb.nb.list[0].Cells[0].Body, r2.fb.nb.list[0].Rev = "from the agent\n", 2
 	r2.w.reloadNotebooks()
 	r2.frames(2)
-	if np2.nb.md != "from the agent\n" || np2.nb.rev != 2 || !r2.tt.HasText("from the agent") {
+	if np2.nb.md != "from the agent\n" || np2.nb.rev != 2 || np2.nb.ed.Buffer.String() != "from the agent\n" {
 		t.Errorf("not followed: md %q rev %d", np2.nb.md, np2.nb.rev)
 	}
 }
@@ -518,30 +561,30 @@ func TestASaveThatFailsAtCloseIsReported(t *testing.T) {
 func TestAFailedSaveKeepsTheTypingAndTheNextEditTriesAgain(t *testing.T) {
 	r := nbRig(t, "text\n")
 	np := r.openNB(t, "nb1")
-	r.click(t, "Edit")
+	r.nbFocus(t)
 	r.frames(2)
 	r.fb.nb.saveErr = &slimeclient.StatusError{Code: 500, Status: "500"}
 	r.tt.Type("a")
-	r.click(t, "Done")
+	r.nbSave(t)
 	r.frames(3)
 	if !r.tt.HasText("Could not save notebook") || !np.nb.failed || !strings.Contains(np.nb.md, "a") {
 		t.Fatalf("failed %v md %q texts %q", np.nb.failed, np.nb.md, r.tt.Texts())
 	}
 	r.fb.nb.saveErr = nil
-	r.click(t, "Edit")
+	r.nbFocus(t)
 	r.frames(2)
 	r.tt.Type("b")
-	r.click(t, "Done")
+	r.nbSave(t)
 	r.frames(3)
 	if np.nb.failed || r.fb.nb.reqsWith("put") < 2 {
 		t.Errorf("did not try again: failed %v reqs %v", np.nb.failed, r.fb.nb.reqs)
 	}
 	// The server's refusal is shown as it is.
 	r.fb.nb.saveErr = &slimeclient.StatusError{Code: 409, Reason: "history", Msg: "Not saved: this notebook holds an agent edit, and Slime cannot keep that version in History right now. Your typing is still in the page."}
-	r.click(t, "Edit")
+	r.nbFocus(t)
 	r.frames(2)
 	r.tt.Type("c")
-	r.click(t, "Done")
+	r.nbSave(t)
 	r.frames(3)
 	if !r.onScreen("Not saved: this notebook holds an agent edit") {
 		t.Errorf("the server's refusal is not shown: %q", r.tt.Texts())
@@ -640,8 +683,9 @@ func TestANotebookPaneComesBackWithTheWorkspaceAndTheFileHoldsNoText(t *testing.
 	}
 }
 
-// The code markdown.View reports for a block is the code fences reports for the same index, for every fence of the corpus.
-func TestTheViewsCodeIsTheFencesCodeForTheSameBlock(t *testing.T) {
+// Over every fence of the corpus the live preview hides at most the fence's own ``` or ~~~ lines, never a line of its
+// code: what reads in a block is what Type sends.
+func TestThePreviewNeverHidesALineOfCode(tt *testing.T) {
 	corpus := []string{
 		twoFences,
 		"```sh\na\n```\n```bash\nb\n```\n~~~\nplain\n~~~\n",
@@ -654,33 +698,16 @@ func TestTheViewsCodeIsTheFencesCodeForTheSameBlock(t *testing.T) {
 		"```sh\nlast line has no newline```\n",
 	}
 	for _, md := range corpus {
-		type seen struct {
-			index int
-			code  string
-		}
-		var got []seen
-		opts := &markdown.Options{CodeBlock: func(c *ui.Context, b *markdown.CodeBlockView) {
-			if !slices.ContainsFunc(got, func(s seen) bool { return s.index == b.Index }) { // a frame builds each block again
-				got = append(got, seen{b.Index, b.Code()})
+		pv := nbPreviewOf(md)
+		for _, f := range pv.fences {
+			for _, m := range pv.marks {
+				if m.end <= f.Start || f.End <= m.start {
+					continue
+				}
+				if t := strings.TrimSpace(md[m.start:m.end]); !strings.HasPrefix(t, "```") && !strings.HasPrefix(t, "~~~") {
+					tt.Errorf("%q: block %d: the preview hides %q", md, f.Index, md[m.start:m.end])
+				}
 			}
-			b.Body(c)
-		}}
-		tt := ui.NewTester(func(c *ui.Context) { markdown.View(c, md, opts) }, 600, 800)
-		tt.Frame()
-		tt.Frame()
-		fs := fences(md)
-		for _, g := range got {
-			f, ok := fenceAt(fs, g.index)
-			if !ok {
-				t.Errorf("%q: the view reports block %d, which fences does not know", md, g.index)
-				continue
-			}
-			if strings.TrimSuffix(g.code, "\n") != f.Code {
-				t.Errorf("%q: block %d: the view has %q, fences has %q", md, g.index, g.code, f.Code)
-			}
-		}
-		if len(got) != len(fs) && !strings.Contains(md, "unclosed") {
-			t.Errorf("%q: the view built %d code blocks, fences found %d", md, len(got), len(fs))
 		}
 	}
 }
@@ -695,10 +722,7 @@ func TestAHugeDocumentIsUsableInEdit(t *testing.T) {
 	start := time.Now()
 	np := r.openNB(t, "nb1")
 	t.Logf("256 KiB: opening it (3 frames) took %v", time.Since(start))
-	if !np.nb.editing {
-		t.Fatal("a notebook over the read limit opens rendered")
-	}
-	r.frames(2)
+	r.nbFocus(t)
 	var worst time.Duration
 	before := len(np.nb.md)
 	defer func() {

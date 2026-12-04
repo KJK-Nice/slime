@@ -211,7 +211,7 @@ func TestE2EAgentEditsANotebookAndUndo(t *testing.T) {
 	const original = "## Steps\n\nkeel-edit-me\n\n```sh\necho step\n```"
 	id := e.apiNotebook("keel-nb-e2e edit", original)
 	np := e.openNotebookFromSidebar("keel-nb-e2e edit")
-	e.pump(func() bool { return e.tt.HasText("keel-edit-me") }, "the notebook on screen")
+	e.pump(func() bool { return e.nbHas("keel-edit-me") }, "the notebook on screen")
 
 	e.settledAsk("edit the notebook keel-nb-e2e edit")
 	e.pump(func() bool { return e.hasLabel("Edited notebook") }, "the card Edited notebook")
@@ -261,13 +261,13 @@ func TestE2EAgentEditRefusedWhileTyping(t *testing.T) {
 	const original = "## Steps\n\nkeel-edit-me\n"
 	id := e.apiNotebook("keel-nb-e2e typing", original)
 	np := e.openNotebookFromSidebar("keel-nb-e2e typing")
-	e.pump(func() bool { return e.tt.HasText("keel-edit-me") }, "the notebook on screen")
+	e.pump(func() bool { return e.nbHas("keel-edit-me") }, "the notebook on screen")
 
 	// Typing that cannot be saved right now stays only in the window. The ask names the notebook (Editing), and slime serve
 	// refuses the agent's edit to it.
 	fail.on.Store(true)
-	e.click("Edit")
-	e.pump(func() bool { return e.tt.Focused("Markdown document") }, "the text in Edit")
+	np.nb.focusEdit = true // as a click in the text
+	e.pump(func() bool { return e.tt.Focused("Markdown document") }, "the text with the keyboard")
 	e.key(ui.Cmd, ui.KeyA)
 	e.tt.Type(original + "typed-by-user\n")
 	e.step()
