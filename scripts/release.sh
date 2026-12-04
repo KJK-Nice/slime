@@ -6,6 +6,9 @@
 #                                        slime-<mygo.json version>.dmg (Slime.app inside)
 #   sh scripts/release.sh vX.Y.Z linux  Slime for Linux, x86_64 and arm64 (mygo build builds both on any machine):
 #                                        slime-<v>-linux-<amd64|arm64>.tar.gz and slime_<v>_<amd64|arm64>.deb
+#   sh scripts/release.sh vX.Y.Z windows Slime for Windows, x86_64 (mygo build cross-compiles; NSIS makes the installer):
+#                                        slime-setup-<v>-amd64.exe and slime-<v>-windows-amd64-portable.zip
+#                                        (the app's folder plus an empty data folder, which makes it portable)
 #   sh scripts/release.sh vX.Y.Z signal slime-signal for every OS (plain go build, not a MyGo app)
 #
 # The version of the packages is "version" in mygo.json and must equal the tag (a v0.0.0-pr<N> dry run of the
@@ -21,8 +24,8 @@
 # (docs/sharing.md).
 set -eu
 
-tag=${1:?usage: scripts/release.sh vX.Y.Z macos|linux|signal}
-what=${2:?usage: scripts/release.sh vX.Y.Z macos|linux|signal}
+tag=${1:?usage: scripts/release.sh vX.Y.Z macos|linux|windows|signal}
+what=${2:?usage: scripts/release.sh vX.Y.Z macos|linux|windows|signal}
 case "$tag" in v[0-9]*) ;; *) echo "release: version must look like vX.Y.Z, got $tag" >&2; exit 1 ;; esac
 v=${tag#v}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -129,6 +132,25 @@ linux)
 		updates "$dir"
 	done
 	;;
+windows)
+	command -v makensis >/dev/null 2>&1 || fail "makensis is not installed (apt install nsis, brew install makensis): no installer"
+	package windows/amd64
+	dir=build/windows-amd64
+	for f in Slime.exe ghostty-vt.dll .mygo-files $shipped; do
+		[ -f "$dir/$f" ] || fail "$f is not in $dir"
+	done
+	file "$dir/Slime.exe" | grep -q 'PE32+.*x86-64' || fail "$dir/Slime.exe is not a Windows x86-64 executable"
+	cp "$dir/slime-setup-$cv-amd64.exe" dist/
+	# The portable zip: the folder as installed (.mygo-files lets it update in place) and data\, which
+	# internal/paths reads as "portable": the data stays there and the vault never uses Credential Manager.
+	name=slime-$cv-windows-amd64-portable
+	rm -rf "dist/$name" && mkdir -p "dist/$name/data"
+	for f in Slime.exe ghostty-vt.dll .mygo-files $shipped; do cp "$dir/$f" "dist/$name/"; done
+	(cd dist && rm -f "$name.zip" && zip -qr "$name.zip" "$name")
+	unzip -l "dist/$name.zip" | grep -q "$name/data/$" || fail "the portable zip has no data folder"
+	rm -rf "dist/$name"
+	updates "$dir"
+	;;
 signal)
 	for target in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64 windows/amd64; do
 		os=${target%/*}
@@ -148,7 +170,7 @@ signal)
 	done
 	;;
 *)
-	echo "release: unknown target $what (macos, linux or signal)" >&2
+	echo "release: unknown target $what (macos, linux, windows or signal)" >&2
 	exit 1
 	;;
 esac

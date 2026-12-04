@@ -48,7 +48,7 @@ sudo apt install ./slime_*_amd64.deb                # or the arm64 one
 mkdir slime && tar -xzf slime-*-linux-amd64.tar.gz -C slime && ./slime/slime   # or the arm64 one
 ```
 
-The Linux window has not been run by the maintainer yet (`docs/native.md`). Windows is not supported yet. Each release lists its files' checksums in `SHA256SUMS`; `slime version` prints the version you run.
+The Linux window has not been run by the maintainer yet (`docs/native.md`). On Windows (x86_64), run `slime-setup-*-amd64.exe` (a per-user install, no admin), or unpack `slime-*-windows-amd64-portable.zip` anywhere, a USB stick included, and run `Slime.exe`: the portable copy keeps everything in its own `data` folder and asks for the vault passphrase instead of using Credential Manager. Neither is code signed yet, so SmartScreen asks before the first run. The Windows window has not been run by the maintainer yet either. Each release lists its files' checksums in `SHA256SUMS`; `slime version` prints the version you run.
 
 ### Build from source
 
