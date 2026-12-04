@@ -168,7 +168,7 @@ func TestTypingInPlaceReadsRenderedOffTheCaretLineAndSavesOnceWithTheLoadedRev(t
 	if !r.tt.Focused("Markdown document") {
 		t.Fatal("the text has no keyboard")
 	}
-	r.tt.Key(ui.Cmd, ui.KeyDown) // the end of the text
+	np.nb.ed.Select(len(np.nb.md), len(np.nb.md)) // the end of the text: ⌘↓ is the Mac's key, Ctrl+End elsewhere
 	r.tt.Type("## Added heading\n")
 	r.frames(2)
 	at := strings.Index(np.nb.md, "## Added heading")
@@ -449,7 +449,7 @@ func TestASlashAtTheStartOfALineOffersBlocks(t *testing.T) {
 	r := nbRig(t, "intro\n")
 	np := r.openNB(t, "nb1")
 	r.nbFocus(t)
-	r.tt.Key(ui.Cmd, ui.KeyDown)
+	np.nb.ed.Select(len(np.nb.md), len(np.nb.md))
 	r.tt.Type("/")
 	r.frames(2)
 	for _, s := range []string{"Heading", "To-do", "Shell block"} {
@@ -477,8 +477,8 @@ func TestTheDocumentIsACodeEditorThatContinuesListsAndSavesWhatWasTyped(t *testi
 	r := nbRig(t, "- one\n")
 	np := r.openNB(t, "nb1")
 	r.nbFocus(t)
-	r.tt.Key(ui.Cmd, ui.KeyDown) // the end of the document, after "- one"
-	r.tt.Key(0, ui.KeyLeft)      // before the trailing newline
+	np.nb.ed.Select(len(np.nb.md), len(np.nb.md)) // the end of the document, after "- one"
+	r.tt.Key(0, ui.KeyLeft)                       // before the trailing newline
 	r.tt.Key(0, ui.KeyEnter)
 	r.tt.Type("two")
 	r.frames(1)
@@ -503,7 +503,7 @@ func TestTheDocumentIsACodeEditorThatContinuesListsAndSavesWhatWasTyped(t *testi
 	if got := np.nb.ed.Buffer.String(); got != "server\n" || np.nb.md != "server\n" {
 		t.Fatalf("undo after a reload: editor %q md %q", got, np.nb.md)
 	}
-	r.tt.Key(ui.Cmd, ui.KeyUp)
+	np.nb.ed.Select(0, 0)
 	r.tt.Type("# ")
 	r.nbSave(t)
 	if np.nb.md != "# server\n" || r.fb.nb.list[0].Cells[0].Body != "# server\n" {
