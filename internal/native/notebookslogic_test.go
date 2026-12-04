@@ -326,3 +326,57 @@ func TestThePreviewLeavesCodeAsTypedAndHidesOnlyMarksOutsideIt(t *testing.T) {
 		t.Fatalf("fences %+v at lines %v", pv.fences, pv.lines)
 	}
 }
+
+// A Mermaid block is laid out once per source: typing elsewhere keeps the diagram, a broken source is the diagram's
+// error, and other fences lay out nothing.
+func TestDiagramsAreLaidOutOncePerSourceAndABrokenOneIsAnError(t *testing.T) {
+	md := "```mermaid\nflowchart LR\n  A --> B\n```\n\n```mermaid\nflowchart LR\n  A -->\n```\n\n```sh\nuptime\n```\n"
+	fs := fences(md)
+	ds := nbDiagrams(nil, fs)
+	if len(ds) != 2 {
+		t.Fatalf("%d diagrams, want the two mermaid blocks", len(ds))
+	}
+	good, bad := ds[fs[0].Code], ds[fs[1].Code]
+	if good.err != nil || good.sc == nil || len(good.sc.Items) == 0 {
+		t.Fatalf("good diagram: %+v", good)
+	}
+	if bad.err == nil || bad.sc != nil {
+		t.Fatalf("broken diagram laid out: %+v", bad)
+	}
+	again := nbDiagrams(ds, fences(md+"\nmore text\n"))
+	if again[fs[0].Code].sc != good.sc {
+		t.Fatal("typing outside the diagram laid it out again")
+	}
+	if d := layDiagram(""); d.err == nil {
+		t.Fatal("an empty source has no error")
+	}
+}
+
+// Off the caret a closed Mermaid block hides its source, which reads as the diagram; a shell block keeps its code, and a
+// diagram still being typed (no closing fence) keeps its source.
+func TestADiagramHidesItsSourceAndAShellBlockDoesNot(t *testing.T) {
+	src := "flowchart LR\n  A --> B\n"
+	md := "```mermaid\n" + src + "```\n\n```sh\nuptime\n```\n"
+	pv := nbPreviewOf(md)
+	hidden := func(s string) bool {
+		at := strings.Index(md, s)
+		for _, m := range pv.marks {
+			if m.start <= at && at+len(s) <= m.end {
+				return true
+			}
+		}
+		return false
+	}
+	if !hidden(src) {
+		t.Fatalf("the diagram's source shows: %+v", pv.marks)
+	}
+	if hidden("uptime") {
+		t.Fatal("a shell block's code is hidden")
+	}
+	open := nbPreviewOf("```mermaid\n" + src)
+	for _, m := range open.marks {
+		if m.end > len("```mermaid\n") {
+			t.Fatalf("an unclosed diagram hides %q", ("```mermaid\n" + src)[m.start:m.end])
+		}
+	}
+}

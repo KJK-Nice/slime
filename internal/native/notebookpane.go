@@ -239,6 +239,7 @@ func (w *workspace) nbPreview(t *tab, p *pane) {
 	n, st := p.nb, p.nb.ed
 	if v := st.Buffer.Version(); v != n.pvVer {
 		n.pvVer, n.pv, n.pvShown = v, nbPreviewOf(n.md), false
+		n.diagrams = nbDiagrams(n.diagrams, n.pv.fences)
 		st.SetLineStyles(n.pv.styles)
 		st.SetBlocks(w.fenceBars(t, p, n.pv))
 		w.nbSlash(st)
@@ -285,7 +286,8 @@ func nbTaskBox(st *editor.State, m nbMark) editor.Replacement {
 		}}
 }
 
-// fenceBars puts a bar above each code block: its language, Copy code, and for a shell block Type into <pane>.
+// fenceBars puts a bar above each code block: its language, Copy code, and for a shell block Type into <pane>. A Mermaid
+// block's diagram goes under its bar; a press on the diagram goes to the text, so a click puts the caret in the source.
 func (w *workspace) fenceBars(t *tab, p *pane, pv nbPreview) []editor.Block {
 	out := make([]editor.Block, 0, len(pv.fences))
 	for i, f := range pv.fences {
@@ -293,6 +295,10 @@ func (w *workspace) fenceBars(t *tab, p *pane, pv nbPreview) []editor.Block {
 			Content: func(c *ui.Context, e ui.Element, _ editor.Block) {
 				e.Children(func() { w.fenceBar(c, t, p, f) })
 			}})
+		if d, ok := p.nb.diagrams[f.Code]; ok && isDiagram(f) {
+			out = append(out, editor.Block{Line: pv.lines[i], Above: true, Label: "diagram " + strconv.Itoa(f.Index),
+				Content: func(c *ui.Context, e ui.Element, _ editor.Block) { w.nbDiagramView(c, e, d) }})
+		}
 	}
 	return out
 }
